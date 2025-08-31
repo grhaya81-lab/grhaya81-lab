@@ -1,0 +1,156 @@
+
+health-platform/
+├─ server.js            # ملف المنصة الكامل (مثل النسخة الأخيرة)
+├─ package.json         # تعريف المشروع والمكتبات
+├─ .gitignore           # تجاهل db.json و node_modules
+└─ .github/
+   └─ workflows/
+       └─ deploy.yml    # سكربت Auto-Deploy على Render/Vercel
+#!/usr/bin/env node
+/**
+ * 🏥 المنصة الصحية الذكية — ملف واحد كامل ومنظم
+ * جاهز للنسخ على GitHub وتشغيل Auto-Host
+ */
+
+// ===== 1) تحميل المكتبات أو تثبيتها تلقائياً =====
+const { execSync } = require("child_process");
+function ensure(pkg) {
+  try { return require(pkg); }
+  catch {
+    console.log(`📦 تثبيت ${pkg} ...`);
+    execSync(`npm install ${pkg}`, { stdio: "inherit" });
+    return require(pkg);
+  }
+}
+const express = ensure("express");
+const bodyParser = ensure("body-parser");
+const fs = require("fs");
+const path = require("path");
+
+// ===== 2) إعدادات عامة =====
+const app = express();
+const PORT = process.env.PORT || 3000;
+const DB_FILE = path.join(__dirname, "db.json");
+
+// ===== 3) إنشاء قاعدة بيانات تلقائياً =====
+if (!fs.existsSync(DB_FILE)) {
+  fs.writeFileSync(DB_FILE, JSON.stringify({ users: [], health: [] }, null, 2));
+  console.log("📂 تم إنشاء db.json تلقائياً");
+}
+let db = JSON.parse(fs.readFileSync(DB_FILE));
+function saveDB() { fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2)); }
+
+// ===== 4) ميدل وير =====
+app.use(bodyParser.json());
+app.use(express.urlencoded({ extended: true }));
+
+// ===== 5) API =====
+app.post("/api/login", (req, res) => {
+  const { user } = req.body;
+  if (!db.users.includes(user)) db.users.push(user);
+  saveDB();
+  res.send("✅ تم تسجيل الدخول: " + user);
+});
+
+app.post("/api/health", (req, res) => {
+  const { user, weight, sleep, steps } = req.body;
+  db.health.push({ user, weight, sleep, steps, time: new Date() });
+  saveDB();
+  res.send("💾 تم حفظ البيانات الصحية");
+});
+
+app.get("/api/report/:user", (req, res) => {
+  const { user } = req.params;
+  const records = db.health.filter(r => r.user === user);
+  if (!records.length) return res.send("❌ لا يوجد بيانات");
+  let avgWeight = records.reduce((a,b)=>a+parseFloat(b.weight||0),0)/records.length;
+  let avgSleep = records.reduce((a,b)=>a+parseFloat(b.sleep||0),0)/records.length;
+  res.send(`📊 تقرير ${user}\nمتوسط الوزن: ${avgWeight.toFixed(1)}\nمتوسط النوم: ${avgSleep.toFixed(1)}`);
+});
+
+// ===== 6) واجهة HTML =====
+app.get("/", (req,res)=>{
+  res.send(`
+  <html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8"/>
+    <title>المنصة الصحية الذكية</title>
+    <style>
+      body { font-family: sans-serif; text-align: center; padding: 40px; background:#f4f4f4 }
+      .card { background:white; padding:20px; border-radius:10px; box-shadow:0 2px 5px rgba(0,0,0,0.1); display:inline-block; }
+      input,button { margin:5px; padding:10px; border-radius:5px; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h2>👤 تسجيل الدخول</h2>
+      <input id="user" placeholder="اسم المستخدم"/><br/>
+      <button onclick="login()">دخول</button>
+      <h2>📊 بيانات صحية</h2>
+      <input id="weight" placeholder="الوزن"/><br/>
+      <input id="sleep" placeholder="ساعات النوم"/><br/>
+      <input id="steps" placeholder="الخطوات"/><br/>
+      <button onclick="saveHealth()">حفظ</button>
+      <h2>📑 تقرير</h2>
+      <button onclick="report()">عرض التقرير</button>
+      <pre id="out"></pre>
+    </div>
+    <script>
+      let user=null;
+      async function login(){
+        user=document.getElementById("user").value;
+        let r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user})});
+        document.getElementById("out").innerText=await r.text();
+      }
+      async function saveHealth(){
+        let weight=document.getElementById("weight").value;
+        let sleep=document.getElementById("sleep").value;
+        let steps=document.getElementById("steps").value;
+        let r=await fetch("/api/health",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({user,weight,sleep,steps})});
+        document.getElementById("out").innerText=await r.text();
+      }
+      async function report(){
+        let r=await fetch("/api/report/"+user);
+        document.getElementById("out").innerText=await r.text();
+      }
+    </script>
+  </body>
+  </html>
+  `);
+});
+
+// ===== 7) تشغيل السيرفر =====
+app.listen(PORT, ()=>console.log(`🚀 المنصة تعمل على http://localhost:${PORT}`));node health-platform.js{
+  "name": "health-platform",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "body-parser": "^1.20.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}node_modules/
+db.jsonname: Deploy Health Platform
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install
+      - name: Start Platform
+        run: npm start
